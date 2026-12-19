@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import platform
 import shutil
 import sys
@@ -50,9 +51,17 @@ def runtime_capabilities(mode: str = "real") -> dict:
             details["notes"].append("Install cliclick (`brew install cliclick`) for pointer/keyboard control.")
     else:
         has_xdotool = bool(shutil.which("xdotool"))
-        details["capture"] = next((c for c in ("grim", "gnome-screenshot", "scrot", "import") if shutil.which(c)), None)
+        if os.environ.get("DISPLAY") and importlib.util.find_spec("mss"):
+            details["capture"] = "mss (X11)"
+        elif os.environ.get("WAYLAND_DISPLAY") and shutil.which("grim"):
+            details["capture"] = "grim"
+        else:
+            details["capture"] = next(
+                (c for c in ("gnome-screenshot", "scrot", "xfce4-screenshooter", "spectacle", "import") if shutil.which(c)),
+                None,
+            )
         details["input"] = "xdotool" if has_xdotool else None
         details["available"] = bool(has_xdotool and details["capture"])
-        details["notes"].append("X11 session required; install xdotool plus grim/scrot. Wayland input injection is limited.")
+        details["notes"].append("X11 session required; install xdotool plus scrot (grim is Wayland-only). Wayland input injection is limited.")
     info["real_desktop"] = details
     return info

@@ -629,9 +629,34 @@ class RealRuntime(Runtime):
             except OSError:
                 pass
 
+    def _capture_linux_mss(self) -> Image.Image:
+        import mss  # type: ignore
+
+        tls = getattr(self, "_thread_local", None)
+        mss_obj = getattr(tls, "mss", None) if tls is not None else None
+        if mss_obj is None:
+            factory = getattr(mss, "MSS", None) or mss.mss
+            mss_obj = factory()
+            if tls is not None:
+                tls.mss = mss_obj
+        monitors = mss_obj.monitors
+        mon = monitors[1] if len(monitors) > 1 else monitors[0]
+        shot = mss_obj.grab(mon)
+        bgra = getattr(shot, "bgra", None)
+        if isinstance(bgra, (bytes, bytearray, memoryview)):
+            return Image.frombuffer("RGB", shot.size, bgra, "raw", "BGRX", 0, 1)
+        return Image.frombytes("RGB", shot.size, shot.rgb)
+
     def _capture_linux(self) -> Image.Image:
         errors: list[str] = []
-        grim = shutil.which("grim")
+        # X11: prefer mss (bundled dependency). grim is Wayland-only and
+        # fails under X11 even when the binary is installed.
+        if os.environ.get("DISPLAY"):
+            try:
+                return self._capture_linux_mss()
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"mss: {exc}")
+        grim = shutil.which("grim") if os.environ.get("WAYLAND_DISPLAY") else None
         if grim:
             try:
                 data = subprocess.check_output([grim, "-t", "jpeg", "-"], timeout=10, stderr=subprocess.DEVNULL)
@@ -642,6 +667,8 @@ class RealRuntime(Runtime):
         for tool, args in (
             ("gnome-screenshot", ["-f"]),
             ("scrot", ["-t", "jpg"]),
+            ("xfce4-screenshooter", ["-f", "-s"]),
+            ("spectacle", ["-b", "-n", "-o"]),
             ("import", ["-window", "root", "jpg:-"]),
         ):
             exe = shutil.which(tool)
@@ -667,7 +694,7 @@ class RealRuntime(Runtime):
                     except OSError:
                         pass
         raise RuntimeError(
-            "No supported screen-capture tool found on Linux (install grim, gnome-screenshot, scrot or ImageMagick import)."
+            "No supported screen-capture tool found on Linux (install scrot, gnome-screenshot, xfce4-screenshooter, spectacle, grim on Wayland, or ImageMagick import; or run under X11 with mss)."
             + (f" Tried: {'; '.join(errors)}" if errors else "")
         )
 
